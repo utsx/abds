@@ -20,7 +20,6 @@ final class Dataset {
              var tariffs = new Csv(directory, "dim_tariffs");
              var users = new Csv(directory, "dim_users");
              var bindings = new Csv(directory, "fact_gauge_bindings");
-             var readings = new Csv(directory, "fact_meter_readings");
              var invoices = new Csv(directory, "fact_invoice")) {
             String initial = START + " 00:00:00";
             String change = PRICE_CHANGE + " 00:00:00";
@@ -44,13 +43,7 @@ final class Dataset {
                     bindings.row(newGauge, id, installed, 1, 2);
                 }
 
-                int day = 1_000;
-                int night = 500;
                 for (LocalDate month = START; month.isBefore(END); month = month.plusMonths(1)) {
-                    if (replaced && month.equals(REPLACEMENT)) {
-                        day = 0;
-                        night = 0;
-                    }
                     int gauge = replaced && !month.isBefore(REPLACEMENT) ? newGauge : id;
                     int monthDay = 0;
                     int monthNight = 0;
@@ -58,17 +51,10 @@ final class Dataset {
                     for (LocalDate date = month; date.isBefore(nextMonth); date = date.plusDays(1)) {
                         int dailyDay = 2 + (id + date.getDayOfYear()) % 10;
                         int dailyNight = 1 + (id + date.getDayOfMonth()) % 5;
-                        day += dailyDay;
-                        night += dailyNight;
                         monthDay += dailyDay;
                         monthNight += dailyNight;
 
-                        boolean correction = (id + date.toEpochDay()) % 100 < 3;
-                        readings.row(id, id, 1, gauge, date, correction ? day - 1 : day,
-                                night, date + " 18:00:00");
-                        if (correction) {
-                            readings.row(id, id, 1, gauge, date, day, night, date + " 19:00:00");
-                        }
+
                     }
                     boolean oldPrice = month.isBefore(PRICE_CHANGE);
                     long price = (long) monthDay * (oldPrice ? 500 : 620)

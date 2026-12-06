@@ -17,6 +17,7 @@ dependencies {
     implementation platform('org.springframework.boot:spring-boot-dependencies:4.0.9')
     implementation 'org.springframework.boot:spring-boot-starter-webmvc'
     implementation 'org.springframework:spring-jdbc'
+    implementation "org.apache.kafka:kafka-clients"
     runtimeOnly 'com.clickhouse:clickhouse-jdbc:0.9.6:all'
 }
 

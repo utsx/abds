@@ -112,3 +112,63 @@ Backend-сервис вымышленной ЖКХ-компании для пр�
    SELECT count() FROM fact_meter_readings FINAL
        WHERE realty_id = 1 AND reading_date = '2026-11-01';
    ```
+
+## Схема и проверка лабораторной № 2
+
+Объекты шардируются по `(id - 1) % 3`, чтобы лежать рядом со своими фактами. Остальные справочники шардируются по `id`. Тарифы с одним идентификатором остаются
+на одном шарде независимо от даты начала версии. Все факты шардируются по
+`(realty_id - 1) % 3`, что совпадает с маршрутизацией Kafka. Ключи сортировки
+таблиц первой работы сохранены. Платежи сортируются по
+`(realty_id, created_at, invoice_deadline)` для выдачи по объекту и времени.
+Используется одна партиция на таблицу для ограниченного трёхлетнего датасета.
+
+`make load` заменяет снимок справочников, привязок и счетов. Повторный запуск
+продюсера отправляет период заново и может продублировать платежи.
+Для чистого прогона используйте `make teardown`, затем `make setup`.
+
+После `make run` и `make setup` отправьте контрольное показание:
+
+```sh
+printf '%s\n' '{"realty_id":1,"user_id":1,"tariff_id":1,"gauge_id":1,"reading_date":"2026-10-01","day_kw":1250,"night_kw":300,"created_at":"2026-10-01 20:00:00"}' |
+  docker compose exec -T energosbyt_kafka kafka-console-producer --bootstrap-server localhost:9092 --topic gauges_shard1
+```
+
+Этот запрос показывает размещение показания на двух репликах первого шарда:
+
+```sql
+SELECT hostName(), count()
+FROM clusterAllReplicas('energosbyt', energosbyt.fact_meter_readings)
+WHERE realty_id = 1 AND reading_date = '2026-10-01'
+GROUP BY hostName();
+```
+
+Остановите `energosbyt_ch2` через `docker compose stop`, отправьте то же
+показание с `day_kw = 1251` и `created_at = 2026-10-01 21:00:00`.
+Выполните `docker compose start energosbyt_ch2` и повторите запрос.
+Реплика должна догнать первую. Через `FINAL` и API должна быть видна только
+актуальная версия:
+
+```sh
+curl -fsS 'http://localhost:18090/realty/1/readings?date_from=2026-10-01&date_to=2026-10-01'
+```
+
+Запустите `make streamer-start`. После полного прогона следующий запрос
+должен вернуть 36 месяцев, а сумма платежей должна быть положительной и меньше
+суммы счетов. Те же данные показывает Grafana на порту 3000.
+
+```sql
+SELECT toStartOfMonth(reading_date) AS month, sum(toUInt64(day_kw) + night_kw)
+FROM energosbyt.fact_meter_readings_dist FINAL GROUP BY month ORDER BY month;
+
+SELECT
+    (SELECT sum(price) FROM energosbyt.fact_payments_dist) AS paid,
+    (SELECT sum(price) FROM energosbyt.fact_invoice_dist) AS charged;
+```
+
+В локальном прогоне поток загрузил 1 096 000 показаний за 36 месяцев.
+Число строк совпало на обеих репликах каждого шарда. Во время остановки
+второй реплики новая версия показания была видна на первой. После
+`SYSTEM SYNC REPLICA fact_meter_readings` вторая реплика и HTTP API вернули
+одно показание со значением 1251. Отставание всех шести групп Kafka
+после остановки продюсера было нулевым. Сумма оплат составила
+4 053 469 000 копеек при начисленных 4 502 080 000 копеек.
