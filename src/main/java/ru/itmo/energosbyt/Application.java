@@ -15,6 +15,10 @@ public class Application {
             Dataset.generate(Path.of("data"));
             return;
         }
+        if (args.length == 1 && args[0].equals("--stream")) {
+            Streamer.run();
+            return;
+        }
         SpringApplication.run(Application.class, args);
     }
 
