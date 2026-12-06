@@ -6,6 +6,7 @@ on:
     branches:
       - main
       - master
+      - feature/lab-1-resubmit
   pull_request:
     branches:
       - main
