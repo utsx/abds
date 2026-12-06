@@ -46,3 +46,69 @@ Backend-сервис вымышленной ЖКХ-компании для пр�
 ## Помощь
 
 Возникли вопросы? → [@sitnikovik](https://t.me/sitnikovik)
+
+## Ключи ClickHouse
+
+| Таблица | Ключ сортировки | Причина |
+| --- | --- | --- |
+| `dim_realty`, `dim_gauges`, `dim_users` | `id` | Поиск по идентификатору. Версии собственника с одним ID замещаются. |
+| `dim_tariffs` | `(id, valid_from)` | Сохраняет отдельные периоды одного тарифа. |
+| `fact_gauge_bindings` | `(realty_id, gauge_id)` | Поиск установок объекта и схлопывание записей с одинаковыми ключом и версией. |
+| `fact_meter_readings` | `(realty_id, reading_date)` | Запросы по объекту и периоду. Корректировка за дату замещает старую версию. |
+| `fact_invoice` | `(realty_id, created_at)` | Выборка счетов объекта от новых к старым. |
+
+Используется одна партиция на таблицу. У лабораторного набора ограниченный
+трёхлетний период, а исправления и аннулирования должны попадать в одну партицию
+с исходной строкой. `FINAL` даёт актуальный результат сразу после записи.
+Для `DateTime` приложение выбирает версию с шагом не менее секунды относительно
+предыдущей. Изменения сериализуются в одном экземпляре учебного сервиса.
+
+## Ручная проверка
+
+Запросы SQL ниже можно выполнить после `make setup` через
+`./scripts/clickhouse.sh`. Для запросов HTTP используйте коллекцию Postman
+или `curl`.
+
+1. **SCD 1 и 3.** Через `PATCH /users/1` измените ФИО и дважды смените телефон.
+   Актуальное ФИО, последний и предыдущий телефоны возвращает `GET /users/1`.
+   ```sql
+   SELECT id, fio, phone, phone_prev FROM dim_users FINAL WHERE id = 1;
+   ```
+2. **SCD 2.** Сравните `GET /tariffs?date=2026-06-30` и
+   `GET /tariffs?date=2026-07-01`. На границе действует новая версия.
+   ```sql
+   SELECT id, valid_from, valid_to, price_day_kwph, price_night_kwph
+   FROM dim_tariffs FINAL WHERE id = 1 ORDER BY valid_from;
+   ```
+   Сопоставьте суммы счетов с версией тарифа на дату каждого счёта.
+   ```sql
+   SELECT i.created_at, i.price,
+          toUInt64(i.day_kw) * t.price_day_kwph + toUInt64(i.night_kw) * t.price_night_kwph AS expected
+   FROM fact_invoice AS i
+   INNER JOIN (SELECT * FROM dim_tariffs FINAL) AS t ON i.tariff_id = t.id
+   WHERE i.realty_id = 1 AND i.created_at >= t.valid_from AND i.created_at < t.valid_to
+   ORDER BY i.created_at;
+   ```
+3. **Корректировка показания.** Отправьте два показания за 2026-10-01 через
+   `POST /realty/1/readings`. Запрос ниже и API вернут одно последнее значение.
+   ```sql
+   SELECT reading_date, day_kw, night_kw, created_at
+   FROM fact_meter_readings FINAL WHERE realty_id = 1 AND reading_date = '2026-10-01';
+   ```
+4. **Замена счётчика.** Выполните `POST /realty/1/gauges` с `{"gauge_id": 2}`.
+   SQL покажет новую активную установку с версией 2.
+   ```sql
+   SELECT realty_id, gauge_id, sign, version
+   FROM fact_gauge_bindings FINAL WHERE realty_id = 1;
+   ```
+5. **Удаление ошибочной строки.** Сначала вставьте тестовую строку за дату
+   за пределами сгенерированного периода. Затем удалите её и проверьте нулевой результат.
+   ```sql
+   INSERT INTO fact_meter_readings VALUES
+       (1, 1, 1, 1, '2026-11-01', 999999, 300, '2026-11-01 12:00:00');
+   ALTER TABLE fact_meter_readings DELETE
+       WHERE realty_id = 1 AND reading_date = '2026-11-01' AND day_kw = 999999
+       SETTINGS mutations_sync = 1;
+   SELECT count() FROM fact_meter_readings FINAL
+       WHERE realty_id = 1 AND reading_date = '2026-11-01';
+   ```
