@@ -1,5 +1,10 @@
 #!/bin/sh
 set -eu
+if [ "$1" = create ]; then
+    docker compose --env-file .env.local exec -T energosbyt_kafka kafka-topics --bootstrap-server localhost:9092 --create --if-not-exists --topic streamer_progress --partitions 1 --replication-factor 1 --config cleanup.policy=compact
+else
+    docker compose --env-file .env.local exec -T energosbyt_kafka kafka-topics --bootstrap-server localhost:9092 --delete --if-exists --topic streamer_progress
+fi
 for shard in 1 2 3; do
     node=energosbyt_ch$((shard * 2 - 1))
     for stream in gauges payments; do

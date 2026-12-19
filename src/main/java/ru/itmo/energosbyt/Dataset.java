@@ -49,12 +49,8 @@ final class Dataset {
                     int monthNight = 0;
                     LocalDate nextMonth = month.plusMonths(1);
                     for (LocalDate date = month; date.isBefore(nextMonth); date = date.plusDays(1)) {
-                        int dailyDay = 2 + (id + date.getDayOfYear()) % 10;
-                        int dailyNight = 1 + (id + date.getDayOfMonth()) % 5;
-                        monthDay += dailyDay;
-                        monthNight += dailyNight;
-
-
+                        monthDay += Consumption.day(id, date);
+                        monthNight += Consumption.night(id, date);
                     }
                     boolean oldPrice = month.isBefore(PRICE_CHANGE);
                     long price = (long) monthDay * (oldPrice ? 500 : 620)

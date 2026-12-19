@@ -107,7 +107,7 @@
             "type": "grafana-clickhouse-datasource",
             "uid": "clickhouse"
           },
-          "rawSql": "SELECT (realty_id - 1) % 3 + 1 AS shard, count() AS readings FROM energosbyt.fact_meter_readings_dist FINAL GROUP BY shard ORDER BY shard",
+          "rawSql": "SELECT _shard_num AS shard, count() AS readings FROM energosbyt.fact_meter_readings_dist FINAL GROUP BY shard ORDER BY shard",
           "editorType": "sql",
           "format": 1,
           "queryType": "table"

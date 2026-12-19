@@ -1,86 +1,146 @@
 package ru.itmo.energosbyt;
 
-import java.nio.file.Files;
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.time.LocalDate;
+import java.time.LocalDateTime;
+import java.time.YearMonth;
 import java.util.ArrayList;
-import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Properties;
-import java.util.concurrent.Future;
+import java.util.TreeMap;
+import org.apache.commons.csv.CSVFormat;
+import org.apache.commons.csv.CSVParser;
+import org.apache.kafka.clients.consumer.KafkaConsumer;
 import org.apache.kafka.clients.producer.KafkaProducer;
 import org.apache.kafka.clients.producer.ProducerRecord;
-import org.apache.kafka.clients.producer.RecordMetadata;
+import org.apache.kafka.common.TopicPartition;
+import org.apache.kafka.common.serialization.StringDeserializer;
 import org.apache.kafka.common.serialization.StringSerializer;
 
 final class Streamer {
-    static void run() throws Exception {
-        var payments = payments();
+    private static final String PROGRESS = "streamer_progress";
+
+    static void run() throws IOException {
+        var invoices = invoicesByMonth();
         var properties = new Properties();
         properties.setProperty("bootstrap.servers", System.getenv("KAFKA_HOST") + ":" + System.getenv("KAFKA_PORT"));
         properties.setProperty("linger.ms", "25");
         properties.setProperty("batch.size", "65536");
         properties.setProperty("compression.type", "lz4");
-        properties.setProperty("acks", "all");
+        properties.setProperty("transactional.id", "energosbyt-streamer");
 
         try (var producer = new KafkaProducer<>(properties, new StringSerializer(), new StringSerializer())) {
-            LocalDate start = LocalDate.of(2023, 11, 1);
-            LocalDate end = LocalDate.of(2026, 11, 1);
-            for (LocalDate date = start; date.isBefore(end); date = date.plusDays(1)) {
-                var batch = new ArrayList<Future<RecordMetadata>>();
-                for (int id = 1; id <= 1000; id++) {
-                    int shard = (id - 1) % 3 + 1;
-                    int gauge = id % 10 == 0 && !date.isBefore(LocalDate.of(2025, 5, 1))
-                            ? 1000 + id / 10 : id;
-                    int day = 2 + (id + date.getDayOfYear()) % 10;
-                    int night = 1 + (id + date.getDayOfMonth()) % 5;
-                    String reading = """
-                            {"realty_id":%d,"user_id":%d,"tariff_id":1,"gauge_id":%d,"reading_date":"%s","day_kw":%d,"night_kw":%d,"created_at":"%s 18:00:00"}
-                            """.formatted(id, id, gauge, date, day, night, date).strip();
-                    batch.add(producer.send(new ProducerRecord<>("gauges_shard" + shard, reading)));
-                }
-                for (Payment payment : payments.getOrDefault(date, List.of())) {
-                    int shard = (payment.realtyId() - 1) % 3 + 1;
-                    String message = """
-                            {"realty_id":%d,"user_id":%d,"price":%d,"invoice_deadline":"%s","created_at":"%s 12:00:00"}
-                            """.formatted(payment.realtyId(), payment.userId(), payment.price(),
-                            payment.deadline(), date).strip();
-                    batch.add(producer.send(new ProducerRecord<>("payments_shard" + shard, message)));
-                }
-                for (Future<RecordMetadata> result : batch) {
-                    result.get();
-                }
-            }
-        }
-    }
-
-    private static Map<LocalDate, List<Payment>> payments() throws Exception {
-        var schedule = new HashMap<LocalDate, List<Payment>>();
-        try (var csv = Files.newBufferedReader(Path.of("data/fact_invoice.csv"))) {
-            String row;
-            while ((row = csv.readLine()) != null) {
-                String[] columns = row.split(",");
-                int id = Integer.parseInt(columns[0]);
-                if (id % 10 == 0) {
+            producer.initTransactions();
+            YearMonth completed = lastCompletedMonth(properties.getProperty("bootstrap.servers"));
+            for (var entry : invoices.entrySet()) {
+                YearMonth month = entry.getKey();
+                if (completed != null && !month.isAfter(completed)) {
                     continue;
                 }
-                int user = Integer.parseInt(columns[1]);
-                long price = Long.parseLong(columns[6]);
-                LocalDate deadline = LocalDate.parse(columns[7]);
-                LocalDate first = deadline.minusDays(11);
-                long firstAmount = id % 7 == 0 ? price / 2 : price;
-                schedule.computeIfAbsent(first, ignored -> new ArrayList<>())
-                        .add(new Payment(id, user, firstAmount, deadline));
-                if (firstAmount < price) {
-                    schedule.computeIfAbsent(first.plusDays(1), ignored -> new ArrayList<>())
-                            .add(new Payment(id, user, price - firstAmount, deadline));
+                producer.beginTransaction();
+                for (Invoice invoice : entry.getValue()) {
+                    publish(producer, month, invoice);
+                }
+                producer.send(new ProducerRecord<>(PROGRESS, "month", month.toString()));
+                producer.commitTransaction();
+            }
+        }
+    }
+
+    private static YearMonth lastCompletedMonth(String broker) {
+        var settings = Map.<String, Object>of("bootstrap.servers", broker,
+                "isolation.level", "read_committed", "enable.auto.commit", false);
+        try (var consumer = new KafkaConsumer<>(settings, new StringDeserializer(), new StringDeserializer())) {
+            var partition = new TopicPartition(PROGRESS, 0);
+            var partitions = List.of(partition);
+            consumer.assign(partitions);
+            consumer.seekToBeginning(partitions);
+            long end = consumer.endOffsets(partitions).get(partition);
+            YearMonth completed = null;
+            while (consumer.position(partition) < end) {
+                for (var record : consumer.poll(Duration.ofSeconds(1))) {
+                    completed = YearMonth.parse(record.value());
+                }
+            }
+            return completed;
+        }
+    }
+
+    private static void publish(KafkaProducer<String, String> producer, YearMonth month, Invoice invoice) {
+        long id = invoice.realty();
+        long shard = (id - 1) % 3 + 1;
+        for (int day = 1; day <= month.lengthOfMonth(); day++) {
+            LocalDate date = month.atDay(day);
+            String reading = """
+                    {"realty_id":%d,"user_id":%d,"tariff_id":%d,"gauge_id":%d,"reading_date":"%s","day_kw":%d,"night_kw":%d,"created_at":"%s 18:00:00"}
+                    """.formatted(id, invoice.user(), invoice.tariff(), invoice.gauge(), date,
+                    Consumption.day(id, date), Consumption.night(id, date), date).strip();
+            producer.send(new ProducerRecord<>("gauges_shard" + shard, reading));
+        }
+        if (id % 10 == 0) {
+            return;
+        }
+        LocalDate first = invoice.created().toLocalDate().plusDays(1);
+        long amount = id % 7 == 0 ? invoice.price() / 2 : invoice.price();
+        pay(producer, shard, invoice, amount, first);
+        if (amount < invoice.price()) {
+            pay(producer, shard, invoice, invoice.price() - amount, first.plusDays(1));
+        }
+    }
+
+    private static void pay(KafkaProducer<String, String> producer, long shard, Invoice invoice,
+                            long amount, LocalDate date) {
+        String payment = """
+                {"realty_id":%d,"user_id":%d,"price":%d,"invoice_deadline":"%s","created_at":"%s 12:00:00"}
+                """.formatted(invoice.realty(), invoice.user(), amount, invoice.deadline(), date).strip();
+        producer.send(new ProducerRecord<>("payments_shard" + shard, payment));
+    }
+
+    private static Map<YearMonth, List<Invoice>> invoicesByMonth() throws IOException {
+        var objects = new HashSet<Long>();
+        try (var rows = csv("dim_realty")) {
+            for (var row : rows) {
+                objects.add(Long.parseLong(row.get(0)));
+            }
+        }
+        var installations = new HashSet<Binding>();
+        try (var rows = csv("fact_gauge_bindings")) {
+            for (var row : rows) {
+                if (row.get(3).equals("1")) {
+                    installations.add(new Binding(Long.parseLong(row.get(1)), Long.parseLong(row.get(0))));
                 }
             }
         }
-        return schedule;
+        var invoices = new TreeMap<YearMonth, List<Invoice>>();
+        try (var rows = csv("fact_invoice")) {
+            for (var row : rows) {
+                var invoice = new Invoice(Long.parseLong(row.get(0)), Long.parseLong(row.get(1)),
+                        Long.parseLong(row.get(2)), Long.parseLong(row.get(3)), Long.parseLong(row.get(6)),
+                        LocalDate.parse(row.get(7)), LocalDateTime.parse(row.get(8).replace(' ', 'T')));
+                if (!objects.contains(invoice.realty())
+                        || !installations.contains(new Binding(invoice.realty(), invoice.gauge()))) {
+                    throw new IOException("Unknown realty or gauge in invoice " + row.getRecordNumber());
+                }
+                YearMonth month = YearMonth.from(invoice.deadline()).minusMonths(1);
+                invoices.computeIfAbsent(month, ignored -> new ArrayList<>()).add(invoice);
+            }
+        }
+        return invoices;
     }
 
-    private record Payment(int realtyId, int userId, long price, LocalDate deadline) {
+    private static CSVParser csv(String table) throws IOException {
+        return CSVParser.parse(Path.of("data", table + ".csv"), StandardCharsets.UTF_8, CSVFormat.DEFAULT);
+    }
+
+    private record Binding(long realty, long gauge) {
+    }
+
+    private record Invoice(long realty, long user, long tariff, long gauge, long price,
+                           LocalDate deadline, LocalDateTime created) {
     }
 }

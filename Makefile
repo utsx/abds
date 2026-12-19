@@ -26,10 +26,7 @@ kafka-schema:
 	./scripts/kafka-schema.sh create
 
 load:
-	@set -e; for table in $(TABLES); do \
-		./scripts/clickhouse.sh energosbyt_ch1 energosbyt --query "TRUNCATE TABLE $$table ON CLUSTER energosbyt SYNC"; \
-		./scripts/clickhouse.sh energosbyt_ch1 energosbyt --query "INSERT INTO $$table""_dist SETTINGS distributed_foreground_insert=1 FORMAT CSV" < "data/$$table.csv"; \
-	done
+	./scripts/load.sh $(TABLES)
 
 setup:
 	$(MAKE) schema
