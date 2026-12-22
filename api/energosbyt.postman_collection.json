@@ -1,6 +1,6 @@
 {
   "info": {
-    "name": "ЭнергоСбыт — лабораторная № 1",
+    "name": "ЭнергоСбыт — лабораторная № 2",
     "schema": "https://schema.getpostman.com/json/collection/v2.1.0/collection.json"
   },
   "variable": [
@@ -56,46 +56,6 @@
       ]
     },
     {
-      "name": "Изменить собственника",
-      "request": {
-        "method": "PATCH",
-        "url": "{{baseUrl}}/users/1",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"fio\": \"Петрова Анна Сергеевна\",\n  \"phone\": \"+79111111111\"\n}"
-        }
-      },
-      "response": [
-        {
-          "name": "Изменить собственника",
-          "originalRequest": {
-            "method": "PATCH",
-            "url": "{{baseUrl}}/users/1",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"fio\": \"Петрова Анна Сергеевна\",\n  \"phone\": \"+79111111111\"\n}"
-            }
-          },
-          "status": "No Content",
-          "code": 204,
-          "header": [],
-          "body": ""
-        }
-      ]
-    },
-    {
       "name": "Получить объект",
       "request": {
         "method": "GET",
@@ -117,46 +77,6 @@
             }
           ],
           "body": "{\n  \"id\": 1,\n  \"address\": \"ул. Энергетиков, д. 1\",\n  \"square\": 36,\n  \"type\": \"flat\",\n  \"number\": \"1\",\n  \"rooms\": 2,\n  \"floor\": 2,\n  \"porch\": 2\n}"
-        }
-      ]
-    },
-    {
-      "name": "Передать показание",
-      "request": {
-        "method": "POST",
-        "url": "{{baseUrl}}/realty/1/readings",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"user_id\": 1,\n  \"gauge_id\": 1,\n  \"tariff_id\": 1,\n  \"reading_date\": \"2026-10-01\",\n  \"day_kw\": 1250,\n  \"night_kw\": 300\n}"
-        }
-      },
-      "response": [
-        {
-          "name": "Передать показание",
-          "originalRequest": {
-            "method": "POST",
-            "url": "{{baseUrl}}/realty/1/readings",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"user_id\": 1,\n  \"gauge_id\": 1,\n  \"tariff_id\": 1,\n  \"reading_date\": \"2026-10-01\",\n  \"day_kw\": 1250,\n  \"night_kw\": 300\n}"
-            }
-          },
-          "status": "Created",
-          "code": 201,
-          "header": [],
-          "body": ""
         }
       ]
     },
@@ -236,44 +156,11 @@
       ]
     },
     {
-      "name": "Заменить счётчик",
+      "name": "Получить платежи",
       "request": {
-        "method": "POST",
-        "url": "{{baseUrl}}/realty/1/gauges",
-        "header": [
-          {
-            "key": "Content-Type",
-            "value": "application/json"
-          }
-        ],
-        "body": {
-          "mode": "raw",
-          "raw": "{\n  \"gauge_id\": 2\n}"
-        }
-      },
-      "response": [
-        {
-          "name": "Заменить счётчик",
-          "originalRequest": {
-            "method": "POST",
-            "url": "{{baseUrl}}/realty/1/gauges",
-            "header": [
-              {
-                "key": "Content-Type",
-                "value": "application/json"
-              }
-            ],
-            "body": {
-              "mode": "raw",
-              "raw": "{\n  \"gauge_id\": 2\n}"
-            }
-          },
-          "status": "Created",
-          "code": 201,
-          "header": [],
-          "body": ""
-        }
-      ]
+        "method": "GET",
+        "url": "{{baseUrl}}/realty/1/payments?limit=1&offset=0"
+      }
     }
   ]
 }
